@@ -43,6 +43,20 @@ inline std::vector<std::wstring> renderer_arguments(uintptr_t parent, int width,
     return result;
 }
 inline constexpr bool session_end_committed(bool ending) noexcept { return ending; }
+
+// Win32 WM_POWERBROADCAST PBT_APM* values, kept platform-neutral for policy tests.
+inline constexpr uint32_t power_broadcast_suspend = 0x0004u;
+inline constexpr uint32_t power_broadcast_resume_critical = 0x0006u;
+inline constexpr uint32_t power_broadcast_resume_suspend = 0x0007u;
+inline constexpr uint32_t power_broadcast_resume_automatic = 0x0012u;
+enum class PowerBroadcastAction { Ignore, RebuildTopology };
+inline constexpr PowerBroadcastAction power_broadcast_action(uint32_t event) noexcept {
+    return event == power_broadcast_resume_critical ||
+           event == power_broadcast_resume_suspend ||
+           event == power_broadcast_resume_automatic
+        ? PowerBroadcastAction::RebuildTopology
+        : PowerBroadcastAction::Ignore;
+}
 inline constexpr uint64_t display_change_quiet_ms = 350;
 inline constexpr bool display_change_settled(uint64_t now, uint64_t changed_at) noexcept {
     return now >= changed_at && now - changed_at >= display_change_quiet_ms;
