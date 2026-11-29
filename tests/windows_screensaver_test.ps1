@@ -266,7 +266,45 @@ try {
  Write-Output 'PASS: display-change burst is debounced; the saver rebuilds its hosts and renderer for the current monitor topology'
  [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Assert-Exit $full $newRenderer
- foreach($event in @(@(0x0218,4,'suspend'),@(0x02B1,7,'session lock'))){
+ $full=Start-Saver '/s';Pump 3000
+ $renderer=Child-Process $full
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if(!$renderer -or !$hosts.Count){throw 'Power-resume fixture did not start'}
+ $oldRendererId=$renderer.Id
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]4,[IntPtr]::Zero)
+ Pump 300
+ $renderer.Refresh()
+ if($full.HasExited -or $renderer.HasExited){throw 'Suspend notification terminated the saver instead of preserving it for resume'}
+ Write-Output 'PASS: suspend notification leaves the screensaver and renderer available for resume'
+ # Windows may send automatic and user-resume notifications for one wake. They
+ # must coalesce through the existing topology debounce into one renderer rebuild.
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]0x12,[IntPtr]::Zero)
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]7,[IntPtr]::Zero)
+ $deadline=[DateTime]::UtcNow.AddSeconds(25)
+ $newRenderer=$null
+ while([DateTime]::UtcNow -lt $deadline){
+  Pump 100
+  if($full.HasExited){throw 'Resume notification unexpectedly terminated the screensaver'}
+  $candidate=Child-Process $full
+  if($candidate -and !$candidate.HasExited -and $candidate.Id -ne $oldRendererId){$newRenderer=$candidate;break}
+ }
+ if(!$newRenderer){throw 'Resume notification did not rebuild the renderer'}
+ $renderer.Refresh()
+ if(!$renderer.HasExited){throw 'Old renderer survived power-resume rebuild'}
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if($hosts.Count -ne [Windows.Forms.Screen]::AllScreens.Count){throw 'Resume host count differs from attached monitors'}
+ foreach($screen in [Windows.Forms.Screen]::AllScreens){
+  $found=$false
+  foreach($hostWindow in $hosts){$bounds=New-Object SaverWindows+Rect;[void][SaverWindows]::GetWindowRect($hostWindow,[ref]$bounds);if($bounds.Left -eq $screen.Bounds.Left -and $bounds.Top -eq $screen.Bounds.Top -and $bounds.Right -eq $screen.Bounds.Right -and $bounds.Bottom -eq $screen.Bounds.Bottom){$found=$true}}
+  if(!$found){throw 'A monitor was not covered after power-resume rebuild'}
+ }
+ Pump 800
+ $steadyRenderer=Child-Process $full
+ if(!$steadyRenderer -or $steadyRenderer.Id -ne $newRenderer.Id){throw 'Automatic/user-resume notifications caused repeated renderer rebuilds'}
+ Write-Output 'PASS: resume notifications coalesce into one complete monitor/renderer rebuild'
+ [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ Assert-Exit $full $newRenderer
+ foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
   $renderer=Child-Process $full
   $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
