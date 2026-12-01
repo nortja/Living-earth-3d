@@ -74,7 +74,10 @@ function Wait-Renderer($Launcher,[IntPtr]$Parent) {
 function Assert-Exit($Launcher,$Renderer) {
  $deadline=[DateTime]::UtcNow.AddSeconds(8)
  while([DateTime]::UtcNow -lt $deadline -and (!$Launcher.HasExited -or !$Renderer.HasExited)){Pump}
- if(!$Launcher.HasExited -or !$Renderer.HasExited){throw 'Saver left a renderer running'}
+ $Launcher.Refresh();$Renderer.Refresh()
+ if(!$Launcher.HasExited -or !$Renderer.HasExited){
+  throw ("Saver cleanup incomplete (launcherExited={0}, rendererExited={1}, launcherPid={2}, rendererPid={3})" -f $Launcher.HasExited,$Renderer.HasExited,$Launcher.Id,$Renderer.Id)
+ }
 }
 function Preview-Form([int]$X) {
  $f=New-Object Windows.Forms.Form
@@ -307,10 +310,13 @@ try {
  $steadyRenderer=Child-Process $full
  if(!$steadyRenderer -or $steadyRenderer.Id -ne $newRenderer.Id){throw 'Automatic/user-resume notifications caused repeated renderer rebuilds'}
  Write-Output 'PASS: resume notifications coalesce into one complete monitor/renderer rebuild'
- # Renderer replacement resets the 1.2-second input grace. Wait beyond it before
- # verifying that ordinary keyboard input still dismisses the screensaver.
- Pump 1300
- [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ # Renderer replacement resets the 1.2-second input grace. Allow margin for
+ # process discovery and the native host's final startup timestamp, then hold a
+ # real virtual key long enough for the high bit of GetAsyncKeyState to be sampled.
+ Pump 2500
+ [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero)
+ Pump 180
+ [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Assert-Exit $full $newRenderer
  foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
