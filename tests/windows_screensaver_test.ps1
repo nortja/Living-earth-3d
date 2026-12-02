@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 public static class SaverWindows {
  public delegate bool EnumProc(IntPtr w, IntPtr p);
  [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
+ [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr w,EnumProc p,IntPtr l);
  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p,IntPtr l);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w,out uint p);
@@ -21,6 +22,8 @@ public static class SaverWindows {
  [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  public static IntPtr[] Windows(uint pid,IntPtr parent) {
   var result=new List<IntPtr>(); EnumProc cb=(w,p)=>{uint id;GetWindowThreadProcessId(w,out id);if(id==pid)result.Add(w);return true;};
   if(parent==IntPtr.Zero)EnumWindows(cb,IntPtr.Zero);else EnumChildWindows(parent,cb,IntPtr.Zero);
@@ -287,7 +290,13 @@ try {
  [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]7,[IntPtr]::Zero)
  # Exercise the input grace immediately after the synchronous resume broadcast,
  # before the 350 ms topology debounce has had time to replace the renderer.
- [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero)
+ if (([SaverWindows]::GetAsyncKeyState(0x87) -band 0x8000) -eq 0) {
+  [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+  throw 'Windows did not expose the injected wake-transition key state'
+ }
+ Pump 100
+ [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Pump 150
  if($full.HasExited -or $renderer.HasExited){throw 'Wake-transition input dismissed the screensaver during its grace period'}
  $deadline=[DateTime]::UtcNow.AddSeconds(25)
@@ -312,23 +321,21 @@ try {
  $steadyRenderer=Child-Process $full
  if(!$steadyRenderer -or $steadyRenderer.Id -ne $newRenderer.Id){throw 'Automatic/user-resume notifications caused repeated renderer rebuilds'}
  Write-Output 'PASS: resume notifications coalesce into one complete monitor/renderer rebuild'
- # Renderer replacement resets the 1.2-second input grace. Allow margin for
- # process discovery and the native host's final startup timestamp, then hold a
- # real virtual key long enough for the high bit of GetAsyncKeyState to be sampled.
+ # Renderer replacement resets the 1.2-second input grace. Wait beyond it,
+ # then move the system pointer so this lifecycle check does not depend on
+ # synthetic keyboard injection or foreground-window policy in the CI desktop.
  Pump 2500
- # Reassert the saver host as foreground before injecting a post-wake dismissal key.
- # Verify the synthetic key is visible in the system key state so a failed CI input
- # injection cannot masquerade as an application lifecycle regression.
- [void][SaverWindows]::SetForegroundWindow($hosts[0])
- [SaverWindows]::keybd_event(0x1b,0,0,[UIntPtr]::Zero)
- if (([SaverWindows]::GetAsyncKeyState(0x1b) -band 0x8000) -eq 0) {
-  [SaverWindows]::keybd_event(0x1b,0,2,[UIntPtr]::Zero)
-  throw 'Windows did not expose the injected post-resume Escape key state'
+ $cursor=New-Object SaverWindows+Point
+ if(![SaverWindows]::GetCursorPos([ref]$cursor)){throw 'Could not read the post-resume cursor position'}
+ $virtual=[Windows.Forms.SystemInformation]::VirtualScreen
+ $targetX=$cursor.X+24;$targetY=$cursor.Y+24
+ if($targetX -ge $virtual.Right){$targetX=$cursor.X-24}
+ if($targetY -ge $virtual.Bottom){$targetY=$cursor.Y-24}
+ if($targetX -lt $virtual.Left -or $targetY -lt $virtual.Top -or
+    ([math]::Abs($targetX-$cursor.X) -le 8 -and [math]::Abs($targetY-$cursor.Y) -le 8)){
+  throw 'Could not choose a safe post-resume cursor movement within the virtual desktop'
  }
- Pump 180
- $keyStillDown=(([SaverWindows]::GetAsyncKeyState(0x1b) -band 0x8000) -ne 0)
- [SaverWindows]::keybd_event(0x1b,0,2,[UIntPtr]::Zero)
- if(!$keyStillDown){throw 'Injected post-resume Escape key was released before the saver could sample it'}
+ if(![SaverWindows]::SetCursorPos($targetX,$targetY)){throw 'Could not move the system cursor after resume'}
  Assert-Exit $full $newRenderer
  foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
