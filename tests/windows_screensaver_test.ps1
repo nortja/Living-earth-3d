@@ -336,7 +336,13 @@ try {
   throw 'Could not choose a safe post-resume cursor movement within the virtual desktop'
  }
  if(![SaverWindows]::SetCursorPos($targetX,$targetY)){throw 'Could not move the system cursor after resume'}
+ $moved=New-Object SaverWindows+Point
+ if(![SaverWindows]::GetCursorPos([ref]$moved) -or
+    ([math]::Abs($moved.X-$cursor.X) -le 8 -and [math]::Abs($moved.Y-$cursor.Y) -le 8)){
+  throw 'The system cursor did not move far enough to dismiss the resumed screensaver'
+ }
  Assert-Exit $full $newRenderer
+ Write-Output 'PASS: post-resume pointer movement dismisses the screensaver after the wake grace period'
  foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
   $renderer=Child-Process $full
