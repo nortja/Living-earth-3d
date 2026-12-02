@@ -19,6 +19,8 @@ public static class SaverWindows {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
  [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
  public static IntPtr[] Windows(uint pid,IntPtr parent) {
   var result=new List<IntPtr>(); EnumProc cb=(w,p)=>{uint id;GetWindowThreadProcessId(w,out id);if(id==pid)result.Add(w);return true;};
   if(parent==IntPtr.Zero)EnumWindows(cb,IntPtr.Zero);else EnumChildWindows(parent,cb,IntPtr.Zero);
@@ -314,9 +316,19 @@ try {
  # process discovery and the native host's final startup timestamp, then hold a
  # real virtual key long enough for the high bit of GetAsyncKeyState to be sampled.
  Pump 2500
- [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero)
+ # Reassert the saver host as foreground before injecting a post-wake dismissal key.
+ # Verify the synthetic key is visible in the system key state so a failed CI input
+ # injection cannot masquerade as an application lifecycle regression.
+ [void][SaverWindows]::SetForegroundWindow($hosts[0])
+ [SaverWindows]::keybd_event(0x1b,0,0,[UIntPtr]::Zero)
+ if (([SaverWindows]::GetAsyncKeyState(0x1b) -band 0x8000) -eq 0) {
+  [SaverWindows]::keybd_event(0x1b,0,2,[UIntPtr]::Zero)
+  throw 'Windows did not expose the injected post-resume Escape key state'
+ }
  Pump 180
- [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ $keyStillDown=(([SaverWindows]::GetAsyncKeyState(0x1b) -band 0x8000) -ne 0)
+ [SaverWindows]::keybd_event(0x1b,0,2,[UIntPtr]::Zero)
+ if(!$keyStillDown){throw 'Injected post-resume Escape key was released before the saver could sample it'}
  Assert-Exit $full $newRenderer
  foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
