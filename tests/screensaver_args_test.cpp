@@ -27,6 +27,11 @@ int main(int argc, char** argv) {
     check(parse({L"/p",L"00012"}).parent==12);
     for(auto args:std::vector<std::vector<std::wstring>>{{L"/p"},{L"/p:"},{L"/p",L"0"},{L"/p:-1"},{L"/p:+12"},{L"/p:0x12"},{L"/p:12x"},{L"/p:18446744073709551616"},{L"/s",L"extra"},{L"/p:123",L"extra"},{L"/preview"},{L"--saver-hosted"},{L"/p",L" 12"}})check(parse(args).mode==Mode::Invalid);
     check(!session_end_committed(false));check(session_end_committed(true));
+    check(power_broadcast_action(power_broadcast_suspend)==PowerBroadcastAction::Ignore);
+    check(power_broadcast_action(power_broadcast_resume_critical)==PowerBroadcastAction::RebuildTopology);
+    check(power_broadcast_action(power_broadcast_resume_suspend)==PowerBroadcastAction::RebuildTopology);
+    check(power_broadcast_action(power_broadcast_resume_automatic)==PowerBroadcastAction::RebuildTopology);
+    check(power_broadcast_action(0xffffffffu)==PowerBroadcastAction::Ignore);
     check(!display_change_settled(1349,1000));
     check(display_change_settled(1350,1000));
     check(!display_change_settled(999,1000));
