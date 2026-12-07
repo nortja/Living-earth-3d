@@ -76,7 +76,17 @@ static LRESULT CALLBACK host_proc(HWND window, UINT message, WPARAM w, LPARAM l)
             return 0;
         }
         case WM_POWERBROADCAST:
-            if (w == PBT_APMSUSPEND) stop();
+            if (!preview && earth_saver::power_broadcast_action(static_cast<uint32_t>(w)) ==
+                              earth_saver::PowerBroadcastAction::RebuildTopology) {
+                // Time spent asleep can make the old input grace period expire. Reset
+                // it before Windows delivers wake-related pointer movement, then let
+                // the existing 350 ms debounce rebuild all hosts and owned renderers.
+                started = GetTickCount64();
+                GetCursorPos(&initial_mouse);
+                schedule_display_rebuild();
+            }
+            // PBT_APMSUSPEND is intentionally not a stop request. The resume event
+            // rebuilds the renderer after the display/GPU stack is available again.
             return TRUE;
         case WM_WTSSESSION_CHANGE:
             if (w == WTS_SESSION_LOCK || w == WTS_SESSION_LOGOFF || w == WTS_CONSOLE_DISCONNECT || w == WTS_REMOTE_DISCONNECT) stop();

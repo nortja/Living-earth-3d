@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 public static class SaverWindows {
  public delegate bool EnumProc(IntPtr w, IntPtr p);
  [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
+ [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr w,EnumProc p,IntPtr l);
  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p,IntPtr l);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w,out uint p);
@@ -19,6 +20,10 @@ public static class SaverWindows {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
  [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  public static IntPtr[] Windows(uint pid,IntPtr parent) {
   var result=new List<IntPtr>(); EnumProc cb=(w,p)=>{uint id;GetWindowThreadProcessId(w,out id);if(id==pid)result.Add(w);return true;};
   if(parent==IntPtr.Zero)EnumWindows(cb,IntPtr.Zero);else EnumChildWindows(parent,cb,IntPtr.Zero);
@@ -69,12 +74,29 @@ function Wait-Renderer($Launcher,[IntPtr]$Parent) {
   $child=Child-Process $Launcher
   if($child){$windows=@([SaverWindows]::Windows([uint32]$child.Id,$Parent)|Where-Object{[SaverWindows]::IsWindowVisible($_)});if($windows.Count){return @{Process=$child;Window=$windows[0]}}}
  }
- throw 'No visible embedded Godot renderer'
+ # Preserve the 30-second startup bound, but capture enough process/window state
+ # to distinguish child-discovery failure from a renderer that never created a
+ # visible Engine window. This is diagnostic only; it does not relax readiness.
+ $launcher.Refresh()
+ Write-Host ("Preview startup timeout: launcherPid={0}, launcherExited={1}, parentHwnd=0x{2:X}, parentVisible={3}" -f $Launcher.Id,$Launcher.HasExited,$Parent.ToInt64(),[SaverWindows]::IsWindowVisible($Parent))
+ $engineProcesses=@(Get-CimInstance Win32_Process | Where-Object {
+  $_.ExecutablePath -and $_.ExecutablePath -ieq "$root\\LivingEarth3D.exe"
+ })
+ foreach($engine in ($engineProcesses | Select-Object -First 8)){
+  $processWindows=@([SaverWindows]::Windows([uint32]$engine.ProcessId,[IntPtr]::Zero))
+  $visibleWindows=@($processWindows | Where-Object{[SaverWindows]::IsWindowVisible($_)})
+  Write-Host ("Renderer candidate: pid={0}, parentPid={1}, visibleWindows={2}, windowHandles={3}" -f $engine.ProcessId,$engine.ParentProcessId,$visibleWindows.Count,(($processWindows | ForEach-Object{"0x{0:X}" -f $_.ToInt64()}) -join ','))
+ }
+ if($engineProcesses.Count -eq 0){Write-Host 'No installed LivingEarth3D.exe process was found at preview timeout'}
+ throw 'No visible embedded Godot renderer after 30 seconds (bounded process/window diagnostics emitted)'
 }
 function Assert-Exit($Launcher,$Renderer) {
  $deadline=[DateTime]::UtcNow.AddSeconds(8)
  while([DateTime]::UtcNow -lt $deadline -and (!$Launcher.HasExited -or !$Renderer.HasExited)){Pump}
- if(!$Launcher.HasExited -or !$Renderer.HasExited){throw 'Saver left a renderer running'}
+ $Launcher.Refresh();$Renderer.Refresh()
+ if(!$Launcher.HasExited -or !$Renderer.HasExited){
+  throw ("Saver cleanup incomplete (launcherExited={0}, rendererExited={1}, launcherPid={2}, rendererPid={3})" -f $Launcher.HasExited,$Renderer.HasExited,$Launcher.Id,$Renderer.Id)
+ }
 }
 function Preview-Form([int]$X) {
  $f=New-Object Windows.Forms.Form
@@ -266,7 +288,76 @@ try {
  Write-Output 'PASS: display-change burst is debounced; the saver rebuilds its hosts and renderer for the current monitor topology'
  [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Assert-Exit $full $newRenderer
- foreach($event in @(@(0x0218,4,'suspend'),@(0x02B1,7,'session lock'))){
+ $full=Start-Saver '/s';Pump 3000
+ $renderer=Child-Process $full
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if(!$renderer -or !$hosts.Count){throw 'Power-resume fixture did not start'}
+ $oldRendererId=$renderer.Id
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]4,[IntPtr]::Zero)
+ Pump 300
+ $renderer.Refresh()
+ if($full.HasExited -or $renderer.HasExited){throw 'Suspend notification terminated the saver instead of preserving it for resume'}
+ Write-Output 'PASS: suspend notification leaves the screensaver and renderer available for resume'
+ # Windows may send automatic and user-resume notifications for one wake. They
+ # must coalesce through the existing topology debounce into one renderer rebuild.
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]0x12,[IntPtr]::Zero)
+ [void][SaverWindows]::SendMessage($hosts[0],0x0218,[IntPtr]7,[IntPtr]::Zero)
+ # Exercise the input grace immediately after the synchronous resume broadcast,
+ # before the 350 ms topology debounce has had time to replace the renderer.
+ [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero)
+ if (([SaverWindows]::GetAsyncKeyState(0x87) -band 0x8000) -eq 0) {
+  [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+  throw 'Windows did not expose the injected wake-transition key state'
+ }
+ Pump 100
+ [SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ Pump 150
+ if($full.HasExited -or $renderer.HasExited){throw 'Wake-transition input dismissed the screensaver during its grace period'}
+ $deadline=[DateTime]::UtcNow.AddSeconds(25)
+ $newRenderer=$null
+ while([DateTime]::UtcNow -lt $deadline){
+  Pump 100
+  if($full.HasExited){throw 'Resume notification unexpectedly terminated the screensaver'}
+  $candidate=Child-Process $full
+  if($candidate -and !$candidate.HasExited -and $candidate.Id -ne $oldRendererId){$newRenderer=$candidate;break}
+ }
+ if(!$newRenderer){throw 'Resume notification did not rebuild the renderer'}
+ $renderer.Refresh()
+ if(!$renderer.HasExited){throw 'Old renderer survived power-resume rebuild'}
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if($hosts.Count -ne [Windows.Forms.Screen]::AllScreens.Count){throw 'Resume host count differs from attached monitors'}
+ foreach($screen in [Windows.Forms.Screen]::AllScreens){
+  $found=$false
+  foreach($hostWindow in $hosts){$bounds=New-Object SaverWindows+Rect;[void][SaverWindows]::GetWindowRect($hostWindow,[ref]$bounds);if($bounds.Left -eq $screen.Bounds.Left -and $bounds.Top -eq $screen.Bounds.Top -and $bounds.Right -eq $screen.Bounds.Right -and $bounds.Bottom -eq $screen.Bounds.Bottom){$found=$true}}
+  if(!$found){throw 'A monitor was not covered after power-resume rebuild'}
+ }
+ Pump 800
+ $steadyRenderer=Child-Process $full
+ if(!$steadyRenderer -or $steadyRenderer.Id -ne $newRenderer.Id){throw 'Automatic/user-resume notifications caused repeated renderer rebuilds'}
+ Write-Output 'PASS: resume notifications coalesce into one complete monitor/renderer rebuild'
+ # Renderer replacement resets the 1.2-second input grace. Wait beyond it,
+ # then move the system pointer so this lifecycle check does not depend on
+ # synthetic keyboard injection or foreground-window policy in the CI desktop.
+ Pump 2500
+ $cursor=New-Object SaverWindows+Point
+ if(![SaverWindows]::GetCursorPos([ref]$cursor)){throw 'Could not read the post-resume cursor position'}
+ $virtual=[Windows.Forms.SystemInformation]::VirtualScreen
+ $targetX=$cursor.X+24;$targetY=$cursor.Y+24
+ if($targetX -ge $virtual.Right){$targetX=$cursor.X-24}
+ if($targetY -ge $virtual.Bottom){$targetY=$cursor.Y-24}
+ if($targetX -lt $virtual.Left -or $targetY -lt $virtual.Top -or
+    ([math]::Abs($targetX-$cursor.X) -le 8 -and [math]::Abs($targetY-$cursor.Y) -le 8)){
+  throw 'Could not choose a safe post-resume cursor movement within the virtual desktop'
+ }
+ if(![SaverWindows]::SetCursorPos($targetX,$targetY)){throw 'Could not move the system cursor after resume'}
+ $moved=New-Object SaverWindows+Point
+ if(![SaverWindows]::GetCursorPos([ref]$moved) -or
+    ([math]::Abs($moved.X-$cursor.X) -le 8 -and [math]::Abs($moved.Y-$cursor.Y) -le 8)){
+  throw 'The system cursor did not move far enough to dismiss the resumed screensaver'
+ }
+ Assert-Exit $full $newRenderer
+ Write-Output 'PASS: post-resume pointer movement dismisses the screensaver after the wake grace period'
+ foreach($event in @(@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
   $renderer=Child-Process $full
   $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
