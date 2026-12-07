@@ -74,7 +74,21 @@ function Wait-Renderer($Launcher,[IntPtr]$Parent) {
   $child=Child-Process $Launcher
   if($child){$windows=@([SaverWindows]::Windows([uint32]$child.Id,$Parent)|Where-Object{[SaverWindows]::IsWindowVisible($_)});if($windows.Count){return @{Process=$child;Window=$windows[0]}}}
  }
- throw 'No visible embedded Godot renderer'
+ # Preserve the 30-second startup bound, but capture enough process/window state
+ # to distinguish child-discovery failure from a renderer that never created a
+ # visible Engine window. This is diagnostic only; it does not relax readiness.
+ $launcher.Refresh()
+ Write-Host ("Preview startup timeout: launcherPid={0}, launcherExited={1}, parentHwnd=0x{2:X}, parentVisible={3}" -f $Launcher.Id,$Launcher.HasExited,$Parent.ToInt64(),[SaverWindows]::IsWindowVisible($Parent))
+ $engineProcesses=@(Get-CimInstance Win32_Process | Where-Object {
+  $_.ExecutablePath -and $_.ExecutablePath -ieq "$root\\LivingEarth3D.exe"
+ })
+ foreach($engine in ($engineProcesses | Select-Object -First 8)){
+  $processWindows=@([SaverWindows]::Windows([uint32]$engine.ProcessId,[IntPtr]::Zero))
+  $visibleWindows=@($processWindows | Where-Object{[SaverWindows]::IsWindowVisible($_)})
+  Write-Host ("Renderer candidate: pid={0}, parentPid={1}, visibleWindows={2}, windowHandles={3}" -f $engine.ProcessId,$engine.ParentProcessId,$visibleWindows.Count,(($processWindows | ForEach-Object{"0x{0:X}" -f $_.ToInt64()}) -join ','))
+ }
+ if($engineProcesses.Count -eq 0){Write-Host 'No installed LivingEarth3D.exe process was found at preview timeout'}
+ throw 'No visible embedded Godot renderer after 30 seconds (bounded process/window diagnostics emitted)'
 }
 function Assert-Exit($Launcher,$Renderer) {
  $deadline=[DateTime]::UtcNow.AddSeconds(8)
