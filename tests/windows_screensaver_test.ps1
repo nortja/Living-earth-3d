@@ -264,8 +264,19 @@ try {
  $steadyRenderer=Child-Process $full
  if(!$steadyRenderer -or $steadyRenderer.Id -ne $newRenderer.Id){throw 'A single display-change burst caused repeated renderer rebuilds'}
  Write-Output 'PASS: display-change burst is debounced; the saver rebuilds its hosts and renderer for the current monitor topology'
+ # Resume deliberately resets the native input grace period. Verify that an
+ # immediate wake-related key is ignored, then wait beyond the 1.2-second
+ # grace before requiring ordinary keyboard dismissal. This tests both sides
+ # of the boundary instead of treating correct wake protection as failed cleanup.
+ [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
+ Pump 250
+ $full.Refresh();$newRenderer.Refresh()
+ if($full.HasExited -or $newRenderer.HasExited){throw 'Wake-transition keyboard input dismissed the screensaver during its grace period'}
+ Write-Output 'PASS: wake-transition keyboard input is ignored during the resume grace period'
+ Pump 1500
  [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Assert-Exit $full $newRenderer
+ Write-Output 'PASS: ordinary keyboard input dismisses the screensaver after the resume grace period'
  foreach($event in @(@(0x0218,4,'suspend'),@(0x02B1,7,'session lock'))){
   $full=Start-Saver '/s';Pump 3000
   $renderer=Child-Process $full
