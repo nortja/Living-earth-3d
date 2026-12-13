@@ -57,6 +57,9 @@ inline constexpr PowerBroadcastAction power_broadcast_action(uint32_t event) noe
         ? PowerBroadcastAction::RebuildTopology
         : PowerBroadcastAction::Ignore;
 }
+inline constexpr bool should_rebuild_after_power_broadcast(bool preview, uint32_t event) noexcept {
+    return !preview && power_broadcast_action(event) == PowerBroadcastAction::RebuildTopology;
+}
 inline constexpr uint64_t display_change_quiet_ms = 350;
 inline constexpr bool display_change_settled(uint64_t now, uint64_t changed_at) noexcept {
     return now >= changed_at && now - changed_at >= display_change_quiet_ms;

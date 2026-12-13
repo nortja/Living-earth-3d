@@ -32,6 +32,14 @@ int main(int argc, char** argv) {
     check(power_broadcast_action(power_broadcast_resume_suspend)==PowerBroadcastAction::RebuildTopology);
     check(power_broadcast_action(power_broadcast_resume_automatic)==PowerBroadcastAction::RebuildTopology);
     check(power_broadcast_action(0xffffffffu)==PowerBroadcastAction::Ignore);
+    check(!should_rebuild_after_power_broadcast(true,power_broadcast_resume_critical));
+    check(!should_rebuild_after_power_broadcast(true,power_broadcast_resume_suspend));
+    check(!should_rebuild_after_power_broadcast(true,power_broadcast_resume_automatic));
+    check(!should_rebuild_after_power_broadcast(false,power_broadcast_suspend));
+    check(should_rebuild_after_power_broadcast(false,power_broadcast_resume_critical));
+    check(should_rebuild_after_power_broadcast(false,power_broadcast_resume_suspend));
+    check(should_rebuild_after_power_broadcast(false,power_broadcast_resume_automatic));
+    check(!should_rebuild_after_power_broadcast(false,0xffffffffu));
     check(!display_change_settled(1349,1000));
     check(display_change_settled(1350,1000));
     check(!display_change_settled(999,1000));

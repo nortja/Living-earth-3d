@@ -76,8 +76,7 @@ static LRESULT CALLBACK host_proc(HWND window, UINT message, WPARAM w, LPARAM l)
             return 0;
         }
         case WM_POWERBROADCAST:
-            if (!preview && earth_saver::power_broadcast_action(static_cast<uint32_t>(w)) ==
-                              earth_saver::PowerBroadcastAction::RebuildTopology) {
+            if (earth_saver::should_rebuild_after_power_broadcast(preview, static_cast<uint32_t>(w))) {
                 // Time spent asleep can make the old input grace period expire. Reset
                 // it before Windows delivers wake-related pointer movement, then let
                 // the existing 350 ms debounce rebuild all hosts and owned renderers.
