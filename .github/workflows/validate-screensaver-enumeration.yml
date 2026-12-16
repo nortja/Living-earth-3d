@@ -1,7 +1,7 @@
 name: Validate screensaver DPI recovery fallback
 on:
   push:
-    branches: [validation/monitor-enumeration-completeness, fix/screensaver-dpi-recovery-fallback]
+    branches: [validation/monitor-enumeration-completeness, fix/screensaver-dpi-recovery-fallback, fix/screensaver-power-resume-recovery, fix/screensaver-power-resume-validation-routing]
 permissions:
   contents: read
 concurrency:
