@@ -17,7 +17,7 @@ func run() -> void:
     verify(Camera.valid_last_modified("Mon, 01 Jan 1601 00:00:00 GMT"), "First supported HTTP-date year has the correct weekday")
     verify(Camera.valid_last_modified("Fri, 31 Dec 1999 23:59:59 GMT"), "Weekday before the Gregorian 2000 leap-year boundary is correct")
     verify(Camera.valid_last_modified("Sat, 01 Jan 2000 00:00:00 GMT"), "Gregorian 2000 year boundary is correct")
-    verify(Camera.valid_last_modified("Fri, 31 Dec 2099 23:59:59 GMT"), "Weekday before the non-leap 2100 century boundary is correct")
+    verify(Camera.valid_last_modified("Thu, 31 Dec 2099 23:59:59 GMT"), "Weekday before the non-leap 2100 century boundary is correct")
     verify(Camera.valid_last_modified("Fri, 01 Jan 2100 00:00:00 GMT"), "Gregorian 2100 century boundary does not add a leap day")
     verify(Camera.valid_last_modified("Tue, 29 Feb 2400 12:00:00 GMT"), "Gregorian 400-year cycle century remains a leap year")
     verify(Camera.valid_last_modified("Wed, 01 Mar 2400 12:00:00 GMT"), "Weekday after the 2400 leap day includes February 29")
