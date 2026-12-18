@@ -15,6 +15,12 @@ func run() -> void:
     verify(Camera.valid_last_modified("Wed, 01 Mar 2000 12:00:00 GMT"), "Weekday after a century leap day is calculated correctly")
     verify(Camera.valid_last_modified("Thu, 01 Mar 1900 12:00:00 GMT"), "Non-leap century does not add a February day")
     verify(Camera.valid_last_modified("Mon, 01 Jan 1601 00:00:00 GMT"), "First supported HTTP-date year has the correct weekday")
+    verify(Camera.valid_last_modified("Fri, 31 Dec 1999 23:59:59 GMT"), "Weekday before the Gregorian 2000 leap-year boundary is correct")
+    verify(Camera.valid_last_modified("Sat, 01 Jan 2000 00:00:00 GMT"), "Gregorian 2000 year boundary is correct")
+    verify(Camera.valid_last_modified("Fri, 31 Dec 2099 23:59:59 GMT"), "Weekday before the non-leap 2100 century boundary is correct")
+    verify(Camera.valid_last_modified("Fri, 01 Jan 2100 00:00:00 GMT"), "Gregorian 2100 century boundary does not add a leap day")
+    verify(Camera.valid_last_modified("Tue, 29 Feb 2400 12:00:00 GMT"), "Gregorian 400-year cycle century remains a leap year")
+    verify(Camera.valid_last_modified("Wed, 01 Mar 2400 12:00:00 GMT"), "Weekday after the 2400 leap day includes February 29")
     for value in ["fixture time", "Mon, 06 Nov 1994 08:49:37 GMT", "Wed, 29 Feb 2024 12:00:00 GMT", "Wed, 29 Feb 2023 12:00:00 GMT", "Sun, 31 Apr 1994 08:49:37 GMT", "Sun, 06 Nov 1994 24:00:00 GMT", "Sun, 06 Nov 1994 08:49:37 GMT\r\nInjected: value", "Sun, 06 Nov 1994 08:49:37 PST"]:
         verify(not Camera.valid_last_modified(value), "Malformed, impossible or unsafe Last-Modified value rejected")
     for value in ['abc','*','"a b"','"a"b"','"abc"\r\nInjected: value','"'+'a'.repeat(256)+'"']:
