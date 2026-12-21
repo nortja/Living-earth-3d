@@ -1,5 +1,14 @@
 name: Validate screensaver DPI recovery fallback
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/validate-screensaver-enumeration.yml'
+      - 'packaging/windows/**'
+      - 'tests/screensaver_args_test.cpp'
+      - 'tests/windows_screensaver_test.ps1'
+      - 'tests/windows_saver_settings_test.ps1'
+  workflow_dispatch:
   push:
     branches: [validation/monitor-enumeration-completeness, fix/screensaver-dpi-recovery-fallback, fix/screensaver-power-resume-recovery, fix/screensaver-power-resume-validation-routing]
 permissions:
