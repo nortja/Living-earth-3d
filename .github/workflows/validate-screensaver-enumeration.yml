@@ -10,7 +10,7 @@ on:
       - 'tests/windows_saver_settings_test.ps1'
   workflow_dispatch:
   push:
-    branches: [validation/monitor-enumeration-completeness, fix/screensaver-dpi-recovery-fallback, fix/screensaver-power-resume-recovery, fix/screensaver-power-resume-validation-routing]
+    branches: [validation/monitor-enumeration-completeness, fix/screensaver-dpi-recovery-fallback, fix/screensaver-power-resume-recovery, fix/screensaver-power-resume-validation-routing, fix/screensaver-validation-pr-and-manual-triggers]
 permissions:
   contents: read
 concurrency:
