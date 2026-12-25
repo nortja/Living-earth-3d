@@ -277,15 +277,36 @@ try {
  [SaverWindows]::keybd_event(0x87,0,0,[UIntPtr]::Zero);[SaverWindows]::keybd_event(0x87,0,2,[UIntPtr]::Zero)
  Assert-Exit $full $newRenderer
  Write-Output 'PASS: ordinary keyboard input dismisses the screensaver after the resume grace period'
- foreach($event in @(@(0x0218,4,'suspend'),@(0x02B1,7,'session lock'))){
-  $full=Start-Saver '/s';Pump 3000
-  $renderer=Child-Process $full
-  $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
-  if(!$renderer -or !$hosts.Count){throw 'Lifecycle notification fixture did not start'}
-  [void][SaverWindows]::PostMessage($hosts[0],[uint32]$event[0],[IntPtr]$event[1],[IntPtr]::Zero)
-  Assert-Exit $full $renderer
-  Write-Output ('PASS: simulated '+$event[2]+' notification cleans up native host and renderer')
+ # Suspend must retain the controller and renderer. A resume notification then
+ # coalesces through the production debounce and replaces the stale renderer.
+ $full=Start-Saver '/s';Pump 3000
+ $renderer=Child-Process $full
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if(!$renderer -or !$hosts.Count){throw 'Suspend/resume lifecycle fixture did not start'}
+ [void][SaverWindows]::PostMessage($hosts[0],0x0218,[IntPtr]4,[IntPtr]::Zero)
+ Pump 250
+ $full.Refresh();$renderer.Refresh()
+ if($full.HasExited -or $renderer.HasExited){throw 'Suspend notification terminated the fullscreen saver'}
+ Write-Output 'PASS: simulated suspend retains the fullscreen controller and renderer'
+ [void][SaverWindows]::PostMessage($hosts[0],0x0218,[IntPtr]0x12,[IntPtr]::Zero)
+ $resumeDeadline=[DateTime]::UtcNow.AddSeconds(25)
+ $resumedRenderer=$null
+ while([DateTime]::UtcNow -lt $resumeDeadline){
+  Pump 100
+  if($full.HasExited){throw 'Resume notification terminated the fullscreen controller'}
+  $candidate=Child-Process $full
+  if($candidate -and !$candidate.HasExited -and $candidate.Id -ne $renderer.Id){$resumedRenderer=$candidate;break}
  }
+ if(!$resumedRenderer){throw 'Resume notification did not replace the stale renderer'}
+ $renderer.Refresh()
+ if(!$renderer.HasExited){throw 'Pre-suspend renderer survived resume reconstruction'}
+ Write-Output 'PASS: simulated resume rebuilds the renderer while preserving the fullscreen controller'
+ # Session lock remains a stop condition and must clean up the owned renderer.
+ $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
+ if(!$hosts.Count){throw 'No native host remained after resume'}
+ [void][SaverWindows]::PostMessage($hosts[0],0x02B1,[IntPtr]7,[IntPtr]::Zero)
+ Assert-Exit $full $resumedRenderer
+ Write-Output 'PASS: simulated session lock cleans up the native host and resumed renderer'
  $full=Start-Saver '/s';Pump 3000
  $renderer=Child-Process $full
  $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
