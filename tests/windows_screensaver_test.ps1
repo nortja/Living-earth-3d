@@ -288,7 +288,12 @@ try {
  $full.Refresh();$renderer.Refresh()
  if($full.HasExited -or $renderer.HasExited){throw 'Suspend notification terminated the fullscreen saver'}
  Write-Output 'PASS: simulated suspend retains the fullscreen controller and renderer'
- [void][SaverWindows]::PostMessage($hosts[0],0x0218,[IntPtr]0x12,[IntPtr]::Zero)
+ # Windows may deliver more than one resume classification during a wake.
+ # Queue all supported variants inside one message-loop turn; the production
+ # 350 ms debounce must collapse them into one renderer reconstruction.
+ foreach($resumeEvent in @(0x0006,0x0007,0x0012)){
+  [void][SaverWindows]::PostMessage($hosts[0],0x0218,[IntPtr]$resumeEvent,[IntPtr]::Zero)
+ }
  $resumeDeadline=[DateTime]::UtcNow.AddSeconds(25)
  $resumedRenderer=$null
  while([DateTime]::UtcNow -lt $resumeDeadline){
@@ -300,7 +305,10 @@ try {
  if(!$resumedRenderer){throw 'Resume notification did not replace the stale renderer'}
  $renderer.Refresh()
  if(!$renderer.HasExited){throw 'Pre-suspend renderer survived resume reconstruction'}
- Write-Output 'PASS: simulated resume rebuilds the renderer while preserving the fullscreen controller'
+ Pump 800
+ $steadyRenderer=Child-Process $full
+ if(!$steadyRenderer -or $steadyRenderer.Id -ne $resumedRenderer.Id){throw 'Multiple resume broadcasts caused repeated renderer reconstruction'}
+ Write-Output 'PASS: critical, suspend and automatic resume broadcasts coalesce into one renderer rebuild'
  # Session lock remains a stop condition and must clean up the owned renderer.
  $hosts=@([SaverWindows]::Windows([uint32]$full.Id,[IntPtr]::Zero)|Where-Object{[SaverWindows]::IsWindowVisible($_)})
  if(!$hosts.Count){throw 'No native host remained after resume'}
